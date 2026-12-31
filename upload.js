@@ -7,6 +7,7 @@ const { toMarkdown, updateDashboard } = require('./lib/report');
 
 async function main() {
   const config = loadConfig();
+  for (const w of config.warnings) console.warn(`WARN ${w}`);
   const report = { date: new Date().toISOString(), privacy: config.privacy, dryRun: config.dryRun, channels: [] };
 
   for (const channel of config.channels) {
