@@ -5,20 +5,20 @@ Based on the original project by [Nilansh Singh](https://github.com/Nilansh7).
 
 ## Safety defaults
 - Uploads are **private** unless you choose otherwise.
-- The daily schedule is **off** until the variable `ENABLE_SCHEDULE` is `true`.
+- The daily schedule is **off** until the repository variable `ENABLE_SCHEDULE` is `true`.
 - One video per run. A Drive file is never uploaded twice to the same channel tab.
-- Only videos up to 3 minutes that are vertical or square are uploaded.
+- Only videos up to 3 minutes that are vertical are uploaded (see `ALLOW_LANDSCAPE`).
 
 ## Setup
 
 ### 1. Google Cloud
-1. Enable YouTube Data API v3, Google Drive API, Google Sheets API.
-2. OAuth consent screen (Google Auth Platform): user type External, then **Publish app** (In production). In "Testing" the refresh token expires after 7 days.
-3. Credentials → Create OAuth client ID → **Desktop app** → download JSON.
+1. Enable YouTube Data API v3, Google Drive API and Google Sheets API.
+2. OAuth consent screen: user type External, then **Publish app**. In "Testing" the refresh token expires after 7 days.
+3. Credentials → Create OAuth client ID → **Desktop app** → download the JSON.
 
-The client must be the same one stored in the `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` secrets. A refresh token only works with the client that created it.
+The client must be the same one stored in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. A refresh token only works with the client that created it. Tokens made in OAuth Playground use Playground's own client unless you tick "Use your own OAuth credentials" and enter your client, which is the usual cause of `unauthorized_client`.
 
-### 2. Refresh token (on your computer, Node 22)
+### 2. Refresh tokens (on your computer, Node 22)
 ```bash
 git clone https://github.com/S-kadam-9696/AutoShorts.git
 cd AutoShorts
@@ -26,36 +26,57 @@ npm ci
 # put the downloaded JSON here, named oauth_credentials.json
 npm run token
 ```
-Open the printed URL in a browser on the same computer, pick the account/channel, and allow all permissions. On the "unverified app" screen use Advanced → Continue.
+Open the printed URL in a browser on the same computer and allow all permissions. Use Advanced → Continue on the "unverified app" screen.
 
-If your channel is a brand account that cannot open your Drive, run the command twice: log in with your Google account for `GOOGLE_REFRESH_TOKEN`, and pick the channel for `YOUTUBE_REFRESH_TOKEN`.
+- `GOOGLE_REFRESH_TOKEN`: log in with the Google account that owns the Drive folder and the Sheet.
+- `YOUTUBE_REFRESH_TOKEN`: run the command again and pick the YouTube channel's account.
 
 ### 3. Drive, Sheet, Groq
-- Folder ID: the last part of `drive.google.com/drive/folders/<ID>`. Several folders: comma separated.
+- Folder ID: the last part of `drive.google.com/drive/folders/<ID>`. **Share the folder with the Drive account**.
 - Sheet ID: from `docs.google.com/spreadsheets/d/<ID>/edit`. An empty sheet is fine.
 - Groq key: https://console.groq.com/keys
 - Name videos meaningfully (`surya-namaskar-for-beginners.mp4`). The AI reads the file name, folder name and Drive description, **not the video itself**.
 
 ### 4. GitHub secrets
-Repository → **Settings** → **Secrets and variables** → **Actions** → **Secrets** tab → **New repository secret**. Add one at a time:
+Repository → **Settings** → **Secrets and variables** → **Actions** → **Secrets**:
 
 | Name | Value |
 |---|---|
-| `GOOGLE_REFRESH_TOKEN` | token from step 2 |
-| `SHEET_ID` | ID from step 3 |
-| `DRIVE_FOLDER_ID` | ID from step 3 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth client |
+| `GOOGLE_REFRESH_TOKEN` | Drive and Sheets token |
+| `YOUTUBE_REFRESH_TOKEN` | YouTube token (if a different account) |
+| `GROQ_API_KEY` | Groq key (`GROQ_API` also accepted) |
+| `SHEET_ID`, `DRIVE_FOLDER_ID` | from step 3 |
+| `CHANNELS_JSON` | only for several channels |
 
-`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GROQ_API_KEY` are also required. Optional secrets: `YOUTUBE_REFRESH_TOKEN`, `CHANNELS_JSON`.
+Repository variables (**Variables** tab, all optional): `ENABLE_SCHEDULE`, `PRIVACY_STATUS`, `UPLOADS_PER_RUN`, `ALLOW_LANDSCAPE`, `CONTENT_NICHE`, `CONTENT_LANGUAGE`, `TOPIC_MODE` (`random` = old health-topic mode), `GROQ_MODEL`, `SHEET_TAB`.
 
-Optional variables (**Variables** tab): `ENABLE_SCHEDULE`, `PRIVACY_STATUS` (scheduled runs), `UPLOADS_PER_RUN`, `CONTENT_NICHE`, `CONTENT_LANGUAGE`, `TOPIC_MODE` (`random` = old health-topic mode), `GROQ_MODEL`, `SHEET_TAB`.
+### 5. Check the connection first (no uploads)
+The **diagnose** option needs the updated workflow from the pull request (`docs/upload.yml` copied to `.github/workflows/upload.yml`).
+1. Actions → **Daily Shorts Upload** → **Run workflow**.
+2. Tick **diagnose**, run it. Read the log:
+   - `OK` lines: the token works, the client matches, the Drive folder and Sheet are reachable, and the YouTube channel title is shown.
+   - `FAIL` lines come with a hint. `unauthorized_client` means the token was made with a different OAuth client than `GOOGLE_CLIENT_ID`.
+   - `WARN` for the YouTube channel name means the token lacks `youtube.readonly`. Uploads only need `youtube.upload`.
+   The channel title appears in the log. Logs of a public repository can be read by others.
 
-### 5. Test
-1. Actions tab → enable workflows if asked.
-2. Daily Shorts Upload → Run workflow → keep **dry_run** ticked. Nothing is uploaded or written to the sheet.
-3. The run summary should show your new video count and one proposed title.
-4. Run again without dry_run, privacy `private`, count `1`.
+### 6. First dry run
+1. Put one vertical video of 3 minutes or less in the Drive folder.
+2. Run the workflow with **dry_run** ticked. Nothing is uploaded or written to the sheet.
+3. The run summary shows the new video count and one proposed title.
+4. When that looks right, run again with dry_run unticked, privacy `private`, count `1`.
 5. Check YouTube Studio, the sheet and the `Dashboard` tab.
-6. When happy, set the variable `ENABLE_SCHEDULE` to `true`. GitHub may start scheduled runs late, and disables schedules in public repositories after 60 days without repository activity.
+6. Only then set the variable `ENABLE_SCHEDULE` to `true`. GitHub may start scheduled runs late, and disables schedules in public repositories after 60 days without repository activity.
+
+## Multiple channels
+Secret `CHANNELS_JSON`. **Each channel must have its own `refreshToken`**; the run stops with a clear error if one is missing, so a video can never go to the wrong YouTube account.
+```json
+[
+  {"name":"yoga","folderId":"ID1","sheetTab":"yoga","refreshToken":"TOKEN1"},
+  {"name":"tech","folderId":"ID2","sheetTab":"tech","refreshToken":"TOKEN2","language":"Marathi"}
+]
+```
+Each channel needs its own sheet tab. Ask for a specific channel with the workflow input `channel`.
 
 ## Sheet statuses
 | Status | Meaning |
@@ -67,22 +88,9 @@ Optional variables (**Variables** tab): `ENABLE_SCHEDULE`, `PRIVACY_STATUS` (sch
 | skipped | longer than 3 minutes, or landscape |
 | duplicate | same content as another file |
 
-Some phone videos are stored sideways and Drive may report them as landscape. To allow them, add this line under `DRY_RUN` in `.github/workflows/upload.yml`, create the variable `ALLOW_LANDSCAPE` = `true`, and set the row back to `pending`:
-```yaml
-          ALLOW_LANDSCAPE: ${{ vars.ALLOW_LANDSCAPE }}
-```
+A row can also say "Uploaded to … but the sheet could not be updated": the video exists, so check it and fill in the row by hand.
 
-## Multiple channels
-Secret `CHANNELS_JSON`; each channel needs its own token and `sheetTab`:
-```json
-[
-  {"name":"yoga","folderId":"ID1","sheetTab":"yoga","refreshToken":"TOKEN1","niche":"yoga"},
-  {"name":"tech","folderId":"ID2","sheetTab":"tech","refreshToken":"TOKEN2","language":"Marathi"}
-]
-```
+Some phone videos are stored sideways and Drive reports them as landscape. Set the repository variable `ALLOW_LANDSCAPE` to `true` and change the row back to `pending`.
 
-## Public repository note
-Actions logs of a public repository can be read by others, including video titles, file names and links.
-
-## Local run
-`cp .env.example .env`, fill it, `npm start` (`DRY_RUN=true` uploads nothing). `npm run sync` only fills the sheet. `npm test` runs the tests.
+## Local commands
+`cp .env.example .env` and fill it in. `npm run diagnose` checks the connection read-only. `npm start` runs an upload (`DRY_RUN=true` uploads nothing). `npm test` runs the tests, which use mocks and do **not** call Google or Groq.
