@@ -1,3 +1,6 @@
+# Replacement for .github/workflows/upload.yml.
+# Changes: GROQ key accepts either secret name, ALLOW_LANDSCAPE is passed through,
+# and a manual "diagnose" option runs the read-only Google check instead of uploading.
 name: Daily Shorts Upload
 
 on:
@@ -9,6 +12,10 @@ on:
         description: Check only, upload nothing
         type: boolean
         default: true
+      diagnose:
+        description: Only check Google tokens, folder, sheet and channel (no uploads)
+        type: boolean
+        default: false
       privacy_status:
         description: Privacy (used when dry_run is off)
         type: choice
@@ -33,10 +40,30 @@ concurrency:
 
 jobs:
   upload:
-    # Daily runs stay off until the ENABLE_SCHEDULE variable is "true"
+    # Daily runs stay off until the repository variable ENABLE_SCHEDULE is "true"
     if: github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      # Accepts either secret name, so a mismatch cannot silently drop the key
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROQ_API }}
+      SHEET_ID: ${{ secrets.SHEET_ID }}
+      DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+      CHANNELS_JSON: ${{ secrets.CHANNELS_JSON }}
+      PRIVACY_STATUS: ${{ inputs.privacy_status || vars.PRIVACY_STATUS || 'private' }}
+      UPLOADS_PER_RUN: ${{ inputs.uploads_per_run || vars.UPLOADS_PER_RUN || '1' }}
+      CHANNEL: ${{ inputs.channel }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      ALLOW_LANDSCAPE: ${{ vars.ALLOW_LANDSCAPE }}
+      CONTENT_NICHE: ${{ vars.CONTENT_NICHE }}
+      CONTENT_LANGUAGE: ${{ vars.CONTENT_LANGUAGE }}
+      TOPIC_MODE: ${{ vars.TOPIC_MODE }}
+      GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+      SHEET_TAB: ${{ vars.SHEET_TAB }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,30 +72,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Check Google connection (read-only)
+        if: ${{ inputs.diagnose }}
+        run: node diagnose.js
       - name: Upload
-        env:
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API }}
-          SHEET_ID: ${{ secrets.SHEET_ID }}
-          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
-          CHANNELS_JSON: ${{ secrets.CHANNELS_JSON }}
-          PRIVACY_STATUS: ${{ inputs.privacy_status || vars.PRIVACY_STATUS || 'private' }}
-          UPLOADS_PER_RUN: ${{ inputs.uploads_per_run || vars.UPLOADS_PER_RUN || '1' }}
-          CHANNEL: ${{ inputs.channel }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          CONTENT_NICHE: ${{ vars.CONTENT_NICHE }}
-          CONTENT_LANGUAGE: ${{ vars.CONTENT_LANGUAGE }}
-          TOPIC_MODE: ${{ vars.TOPIC_MODE }}
-          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
-          SHEET_TAB: ${{ vars.SHEET_TAB }}
+        if: ${{ !inputs.diagnose }}
         run: |
           set -o pipefail
           node upload.js 2>&1 | tee run.log
       - name: Save report and logs
-        if: always()
+        if: ${{ always() && !inputs.diagnose }}
         uses: actions/upload-artifact@v4
         with:
           name: shorts-report
